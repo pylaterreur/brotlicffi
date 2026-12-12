@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
+import platform
 import sys
 
 from cffi import FFI
@@ -14,6 +15,13 @@ else:
     if 'win32' not in str(sys.platform).lower():
         libraries.append('stdc++')
 
+# Only CPython has a stable ABI. cffi requests it on every implementation and
+# expects setuptools to ignore the request elsewhere, but since 84.2.0
+# setuptools names the module _brotlicffi.pyd on PyPy for Windows, which PyPy
+# cannot import (https://github.com/pypa/setuptools/issues/5367).
+limited_api_kwargs = {}
+if platform.python_implementation() != "CPython":
+    limited_api_kwargs["py_limited_api"] = False
 
 ffi.set_source(
     "_brotlicffi",
@@ -21,7 +29,8 @@ ffi.set_source(
        #include <brotli/encode.h>
     """,
     libraries=libraries,
-    include_dirs=["libbrotli/c", "libbrotli/c/include", "libbrotli/c/common"]
+    include_dirs=["libbrotli/c", "libbrotli/c/include", "libbrotli/c/common"],
+    **limited_api_kwargs
 )
 
 ffi.cdef("""
