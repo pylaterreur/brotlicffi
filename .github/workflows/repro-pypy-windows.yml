@@ -1,0 +1,88 @@
+name: repro-pypy-windows
+on: [push]
+
+# Fork-only repro: which brotlicffi builds can PyPy on Windows import?
+#   wheel-1.2.1.0: the PyPy wheel published on PyPI
+#   main:          python-hyper/brotlicffi main (6fa0ca8), built by pip with
+#                  the latest setuptools, or with the pinned "setuptools"
+#   fix:           the PR branch (c700d51), built by pip with the latest setuptools
+jobs:
+  import:
+    name: ${{ matrix.python }} ${{ matrix.source }} ${{ matrix.setuptools && format('setuptools=={0}', matrix.setuptools) || 'setuptools latest' }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: pypy-3.11, source: wheel-1.2.1.0}
+          - {python: pypy-3.11, source: main}
+          - {python: pypy-3.11, source: main, setuptools: "84.1.0"}
+          - {python: pypy-3.11, source: fix}
+          - {python: pypy-3.10, source: main}
+          - {python: pypy-3.10, source: main, setuptools: "84.1.0"}
+          - {python: pypy-3.10, source: fix}
+          - {python: pypy-3.12, source: main}
+          - {python: pypy-3.12, source: fix}
+    steps:
+      - name: Set git to use LF
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v5
+        if: matrix.source == 'main'
+        with:
+          repository: python-hyper/brotlicffi
+          ref: 6fa0ca8ad8092b74590eb2b4bba0398a986784d3
+          submodules: recursive
+          path: src
+      - uses: actions/checkout@v5
+        if: matrix.source == 'fix'
+        with:
+          repository: pylaterreur/brotlicffi
+          ref: c700d51a19144d3c36f827bec8e481f2b3c68eae
+          submodules: recursive
+          path: src
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build or download the wheel
+        shell: bash
+        run: |
+          python -VV
+          python -c "import importlib.machinery, sysconfig; print('EXTENSION_SUFFIXES', importlib.machinery.EXTENSION_SUFFIXES); print('EXT_SUFFIX', sysconfig.get_config_var('EXT_SUFFIX'))"
+          python -m pip install -q -U pip
+          if [ "${{ matrix.source }}" = wheel-1.2.1.0 ]; then
+            python -m pip download -q --no-deps --only-binary :all: brotlicffi==1.2.1.0 -d wh
+          elif [ -n "${{ matrix.setuptools }}" ]; then
+            python -m pip install -q "setuptools==${{ matrix.setuptools }}" cffi
+            python -m pip wheel -q --no-deps --no-build-isolation ./src -w wh
+          else
+            python -m pip wheel -q --no-deps ./src -w wh
+          fi
+          ls wh
+      - name: Show how the wheel names the extension module
+        shell: bash
+        run: |
+          python -I -c "
+          import glob, zipfile
+          (whl,) = glob.glob('wh/*.whl')
+          z = zipfile.ZipFile(whl)
+          print(whl)
+          for n in z.namelist():
+              if n.endswith('dist-info/WHEEL'):
+                  print(z.read(n).decode().strip())
+              elif '_brotlicffi' in n:
+                  print('extension module:', n)
+          "
+      - name: Install the wheel
+        shell: bash
+        run: python -m pip install -q --no-deps wh/*.whl
+      - name: Import brotlicffi
+        working-directory: ${{ runner.temp }}
+        run: python -c "import brotlicffi; data = b'brotli' * 1000; assert brotlicffi.decompress(brotlicffi.compress(data)) == data; print('OK', brotlicffi.__version__, brotlicffi.__file__)"
+      - name: Import httpbin (the pytest-httpbin failure)
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m pip install -q httpbin
+          python -m pip list
+          python -c "import httpbin; print('OK httpbin')"
